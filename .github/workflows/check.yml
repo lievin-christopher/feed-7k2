@@ -4,7 +4,7 @@ permissions: {}
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - env:
@@ -13,27 +13,21 @@ jobs:
           w="$RUNNER_TEMP/w"; mkdir -p "$w"
           openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -pass env:K -in data.bin | tar xz -C "$w"
           cd "$w"
-          for n in 3 1; do
-          echo "R workers $n"
-          timeout 120 python3 - "$n" <<'PY' || echo "R exit $?"
-          import sys, time, faulthandler, urllib.request, urllib.error, run
-          n = sys.argv[1]; t0 = time.time(); c = {}
-          faulthandler.dump_traceback_later(110)
-          o, sl = urllib.request.urlopen, time.sleep
+          python3 - <<'PY' 2>&1 | grep '^R '
+          import sys, time, urllib.request, urllib.error, run
+          t0 = time.time(); c = {}; o = urllib.request.urlopen
           def op(*a, **k):
+              time.sleep(6)
               try:
                   r = o(*a, **k); c[r.status] = c.get(r.status, 0) + 1; return r
               except urllib.error.HTTPError as e:
                   c[e.code] = c.get(e.code, 0) + 1
-                  print(f"R {time.time()-t0:.0f}s code {e.code} retry-after {e.headers.get('Retry-After')}", flush=True); raise
-              except Exception as e:
-                  print(f"R {time.time()-t0:.0f}s {type(e).__name__}", flush=True); raise
-          def s(x):
-              print(f"R {time.time()-t0:.0f}s sleep {x} counts {c}", flush=True); sl(x)
-          urllib.request.urlopen, time.sleep = op, s
-          sys.argv = ["run", "--workers", n, "--state", "state.json", "-o", "/tmp/a", "--recent-output", "/tmp/b"]
+                  print(f"R {time.time()-t0:.0f}s {c}", flush=True)
+                  if c[e.code] > 5:
+                      import os; os._exit(1)
+                  raise
+          urllib.request.urlopen = op
+          sys.argv = ["run", "--workers", "1", "--state", "state.json", "-o", "/tmp/a", "--recent-output", "/tmp/b"]
           rc = run.main()
-          print(f"R done {time.time()-t0:.0f}s rc {rc} counts {c}", flush=True)
-          faulthandler.cancel_dump_traceback_later()
+          print(f"R done {time.time()-t0:.0f}s rc {rc} {c}", flush=True)
           PY
-          done 2>&1 | grep -E '^R |File "' | cut -c1-160
