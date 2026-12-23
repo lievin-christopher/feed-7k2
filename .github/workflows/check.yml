@@ -13,22 +13,27 @@ jobs:
           w="$RUNNER_TEMP/w"; mkdir -p "$w"
           openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -pass env:K -in data.bin | tar xz -C "$w"
           cd "$w"
-          python3 - <<'PY'
-          import re, time, urllib.request, urllib.error, urllib.parse, run
-          def g(u):
-              p = urllib.parse.urlsplit(u)
-              u = urllib.parse.urlunsplit(p._replace(path=urllib.parse.quote(urllib.parse.unquote(p.path))))
-              t = time.time()
+          for n in 3 1; do
+          echo "R workers $n"
+          timeout 120 python3 - "$n" <<'PY' || echo "R exit $?"
+          import sys, time, faulthandler, urllib.request, urllib.error, run
+          n = sys.argv[1]; t0 = time.time(); c = {}
+          faulthandler.dump_traceback_later(110)
+          o, sl = urllib.request.urlopen, time.sleep
+          def op(*a, **k):
               try:
-                  with urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": run.UA}), timeout=20) as r:
-                      b = r.read(); s = r.status; h = ""
+                  r = o(*a, **k); c[r.status] = c.get(r.status, 0) + 1; return r
               except urllib.error.HTTPError as e:
-                  b = b""; s = e.code; h = e.headers.get("Retry-After", "-")
+                  c[e.code] = c.get(e.code, 0) + 1
+                  print(f"R {time.time()-t0:.0f}s code {e.code} retry-after {e.headers.get('Retry-After')}", flush=True); raise
               except Exception as e:
-                  b = b""; s = type(e).__name__; h = ""
-              print(s, len(b), f"{time.time()-t:.1f}s", h, flush=True)
-              return b.decode("utf-8", "replace")
-          x = g(run.SITE + "/blog-posts-sitemap.xml")
-          for u in re.findall(r"<loc>(.*?)</loc>", x)[:8]:
-              g(u); time.sleep(1)
+                  print(f"R {time.time()-t0:.0f}s {type(e).__name__}", flush=True); raise
+          def s(x):
+              print(f"R {time.time()-t0:.0f}s sleep {x} counts {c}", flush=True); sl(x)
+          urllib.request.urlopen, time.sleep = op, s
+          sys.argv = ["run", "--workers", n, "--state", "state.json", "-o", "/tmp/a", "--recent-output", "/tmp/b"]
+          rc = run.main()
+          print(f"R done {time.time()-t0:.0f}s rc {rc} counts {c}", flush=True)
+          faulthandler.cancel_dump_traceback_later()
           PY
+          done 2>&1 | grep -E '^R |File "' | cut -c1-160
