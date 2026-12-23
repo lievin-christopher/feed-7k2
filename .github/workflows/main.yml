@@ -1,0 +1,47 @@
+name: main
+
+on:
+  schedule:
+    - cron: "17 */3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: main
+  cancel-in-progress: false
+
+jobs:
+  main:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run
+        env:
+          K: ${{ secrets.K }}
+          U: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/feed.xml
+        run: |
+          set -euo pipefail
+          w="$RUNNER_TEMP/w"; mkdir -p "$w" public
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -pass env:K -in data.bin | tar xz -C "$w"
+          cp "$w/state.json" "$RUNNER_TEMP/old"
+          python3 "$w/run.py" --state "$w/state.json" -o public/feed.xml \
+            --recent-output public/feed-recent.xml --self-url "$U" >/dev/null 2>&1 || { echo "failed"; exit 1; }
+          if ! cmp -s "$w/state.json" "$RUNNER_TEMP/old"; then
+            tar cz -C "$w" run.py state.json | openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -pass env:K -out data.bin
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add data.bin
+            git commit -qm "update"
+            git push -q
+          fi
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+      - uses: actions/deploy-pages@v4
