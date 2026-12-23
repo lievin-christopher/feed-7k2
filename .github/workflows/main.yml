@@ -17,6 +17,7 @@ concurrency:
 jobs:
   main:
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     environment:
       name: github-pages
     steps:
@@ -31,7 +32,7 @@ jobs:
           openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -pass env:K -in data.bin | tar xz -C "$w"
           cp "$w/state.json" "$RUNNER_TEMP/old"
           python3 "$w/run.py" --state "$w/state.json" -o public/feed.xml \
-            --recent-output public/feed-recent.xml --self-url "$U" >/dev/null 2>&1 || { echo "failed"; exit 1; }
+            --recent-output public/feed-recent.xml --self-url "$U" --workers 1 --delay 6 >/dev/null 2>&1 || { echo "failed"; exit 1; }
           if ! cmp -s "$w/state.json" "$RUNNER_TEMP/old"; then
             tar cz -C "$w" run.py state.json | openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -pass env:K -out data.bin
             git config user.name "github-actions[bot]"
